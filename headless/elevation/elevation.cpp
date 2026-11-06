@@ -381,6 +381,10 @@ static elevation::Status request_access(elevation::Capability capability, const 
         selected_path = "resident";
         return resident.status;
     }
+    if (helper_path == nullptr) {
+        selected_path = "resident-unavailable";
+        return Status::unavailable; // Embedded provider never starts its own ELF.
+    }
     selected_path = "helper";
     const Status helper = run_helper(helper_path, message);
     if (helper != Status::ok)
@@ -396,7 +400,8 @@ elevation::Status elevation::request(Capability capability, const char *helper_p
 {
     const Status result = request_access(capability, helper_path);
     int error = 0;
-    if (result != Status::ok && capability == Capability::filesystem && verify_data(getpid(), error)) {
+    if (result != Status::ok && helper_path != nullptr &&
+        capability == Capability::filesystem && verify_data(getpid(), error)) {
         // Missing fonts must not move an existing user's saves back into the sandbox.
         std::fprintf(stderr, "EDEN_FILESYSTEM font-access recovery failed status=%d; keeping verified data access\n",
                      static_cast<int>(result));

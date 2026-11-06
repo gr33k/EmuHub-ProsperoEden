@@ -20,6 +20,9 @@ inline constexpr const char* kDataDir = "/data/prosperoeden";
 inline constexpr const char* kDefaultAssetsDir = "/data/prosperoeden";
 inline constexpr const char* kInstallDir = "/data/homebrew/PPSA99008";
 
+// Opt-in embedded layout only; leave standalone PPSA99008 identity and data paths intact.
+inline bool& EmuHubProviderMode() { static bool enabled = false; return enabled; }
+
 // Filesystem access requested at startup: -1 not requested, 0 granted, otherwise the
 // elevation::Status that refused it.
 inline int& FilesystemAccessStatus() {
@@ -47,6 +50,15 @@ inline constexpr const char* kMountedAppDir = "/system_ex/app/PPSA99008";
 // /data/homebrew may hold nothing or an older copy.
 inline const std::string& AppDir() {
     static const std::string directory = [] {
+        if (EmuHubProviderMode()) {
+            for (const char* candidate : {"/app0/providers/switch",
+                    "/system_ex/app/PPSA91337/providers/switch",
+                    "/data/homebrew/PPSA91337/providers/switch",
+                    "/mnt/sandbox/PPSA91337_000/app0/providers/switch"})
+                if (FileExists(std::string{candidate} + "/eboot.bin"))
+                    return std::string{candidate};
+            return std::string{}; // Never silently fall back to PPSA99008.
+        }
         if (!FilesystemAccess()) return std::string{"/app0"};
         for (const char* candidate : {"/app0", kMountedAppDir, kInstallDir, "/mnt/sandbox/PPSA99008_000/app0"})
             if (FileExists(std::string{candidate} + "/eboot.bin")) return std::string{candidate};

@@ -33,6 +33,7 @@ constexpr std::size_t kStackSize = 1024 * 1024;
 
 std::mutex lock;
 bool started = false;
+bool disabled = false;
 bool found = false;  // an offer nobody has been told about yet
 self_update_check_result answer = SELF_UPDATE_UNKNOWN;
 self_update_offer offer{};
@@ -122,10 +123,16 @@ Phase FromKit(self_update_phase phase) {
 }
 } // namespace
 
+void DisableForEmuHubProvider() {
+    const std::lock_guard guard(lock);
+    disabled = true;
+    found = false;
+}
+
 void Start() {
     {
         const std::lock_guard guard(lock);
-        if (started) return;
+        if (started || disabled) return;
         started = true;
     }
     pthread_attr_t attributes;
@@ -140,7 +147,7 @@ void Start() {
 
 bool Take(Offer* out) {
     const std::lock_guard guard(lock);
-    if (!found) return false;
+    if (disabled || !found) return false;
     found = false;
     if (out) {
         out->installable = answer == SELF_UPDATE_AVAILABLE;
@@ -155,7 +162,7 @@ bool Take(Offer* out) {
 
 bool Begin() {
     const std::lock_guard guard(lock);
-    if (answer != SELF_UPDATE_AVAILABLE) return false;
+    if (disabled || answer != SELF_UPDATE_AVAILABLE) return false;
     if (begun) self_update_finish(&job);
     begun = self_update_start(&job, self_update_console(), &offer) == 1;
     Report("update", begun ? ("Updating to " + std::string(offer.available)).c_str() : "The update could not begin");
@@ -165,7 +172,7 @@ bool Begin() {
 Progress Poll() {
     Progress progress;
     const std::lock_guard guard(lock);
-    if (!begun) return progress;
+    if (disabled || !begun) return progress;
     self_update_status status{};
     self_update_poll(&job, &status);
     progress.phase = FromKit(status.phase);
@@ -183,7 +190,7 @@ void Cancel() {
 
 bool Apply() {
     const std::lock_guard guard(lock);
-    if (!begun) return false;
+    if (disabled || !begun) return false;
     const bool going = self_update_apply(&job) == 1;
     Report("update", going ? "Staged: the helper replaces the files once ProsperoEden has closed"
                            : "The helper did not take the go-ahead");

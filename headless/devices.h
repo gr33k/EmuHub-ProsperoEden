@@ -2,6 +2,7 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include "ps5_switch_safe_menu.hpp"
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -75,7 +76,9 @@ public:
     Pad& operator=(const Pad&) = delete;
     bool Open();
     bool Poll();
+    // True only after the player selected Return and confirmed the unsaved-progress warning.
     bool TakeReturnToMenu() { return return_to_menu.exchange(false); }
+    bool MenuOpen() const { return menu.captures_game_input(); }
     bool TakeHudToggle() { return hud_toggle.exchange(false); }
     // Players with a controller (bit per player), and those whose controller came or went.
     unsigned ConnectedPlayers() const { return connected_players.load(); }
@@ -114,6 +117,7 @@ private:
         unsigned select_pulse = 0; // polls left of a tap's press
         unsigned touch_width = 0; // no coordinates: retain the configured touchpad mapping
         bool touch_right = false; // latched when clicked, until the release pulse ends
+        bool suppress_until_release = false; // held menu controls must not reach the guest
     };
     void Rescan();
     void OpenSlot(std::size_t player, int user);
@@ -125,6 +129,8 @@ private:
     std::array<Slot, kMaxPlayers> slots{};
     std::array<std::atomic<Grip>, kMaxPlayers> grips{};
     bool owns_user_service = false;
+    emuhub_switch_menu::State menu;
+    std::uint32_t menu_generation = 0;
     std::atomic<bool> return_to_menu = false;
     std::atomic<bool> hud_toggle = false;
     std::atomic<unsigned> connected_players = 0;

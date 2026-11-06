@@ -8,6 +8,7 @@
 #include <exception>
 #include "assets_dir.h"
 #include "forwarded_launch.h"
+#include "update_notice.h"
 #include "gpu_failure.h"
 #include "guest_fault.h"
 #include "jit_list.h"
@@ -287,6 +288,12 @@ static void UpdateGrips(Core::System& system, Eden::Pad& pad) {
 
 int main(int argc, char** argv) {
     try {
+        const Eden::ForwardedArgs forwarded = Eden::ParseForwardedArgs(argc, argv);
+        if (!Eden::ValidEmuHubProviderRequest(forwarded)) return 2;
+        if (forwarded.emuhub_provider) {
+            Eden::EmuHubProviderMode() = true;
+            Eden::UpdateNotice::DisableForEmuHubProvider();
+        }
         std::FILE* report = stdout;
         SCOPE_EXIT { if (report != stdout) std::fclose(report); };
         std::setvbuf(report, nullptr, _IONBF, 0);
@@ -306,7 +313,14 @@ int main(int argc, char** argv) {
         if (access("/app0/no-filesystem-access.txt", F_OK) == 0) Eden::FilesystemAccessStatus() = 99;
         else
 #endif
-        Eden::FilesystemAccessStatus() = static_cast<int>(elevation::request(elevation::Capability::filesystem));
+        Eden::FilesystemAccessStatus() = static_cast<int>(elevation::request(
+            elevation::Capability::filesystem,
+            forwarded.emuhub_provider ? nullptr : "/app0/lapy.elf"));
+        if (forwarded.emuhub_provider &&
+            (!Eden::FilesystemAccess() || Eden::AppDir().empty())) {
+            Eden::Report("emuhub provider", "Shared helper or embedded assets unavailable");
+            return 3;
+        }
         Eden::BootTrace::Line("filesystem access returned status=%d, uid %d/%d gid %d/%d", Eden::FilesystemAccessStatus(),
                               static_cast<int>(getuid()), static_cast<int>(geteuid()), static_cast<int>(getgid()),
                               static_cast<int>(getegid()));
@@ -321,7 +335,7 @@ int main(int argc, char** argv) {
         // root, which may set its group.
         if (getegid() != getgid() && setegid(getgid()) != 0)
             Eden::Report("filesystem access", "Could not match the effective group; RADV's disk cache stays off");
-        if (Eden::FilesystemAccess()) {
+        if (Eden::FilesystemAccess() && !forwarded.emuhub_provider) {
             MigrateSandboxData();
             MoveGameFilesOutOfTheApp();
         }
@@ -399,7 +413,8 @@ int main(int argc, char** argv) {
                 const std::string cache = std::string{Eden::kDataDir} + "/cache/radv";
                 const std::string before = Eden::AppFile("radv-shader-cache");
                 (void)mkdir((std::string{Eden::kDataDir} + "/cache").c_str(), 0777);
-                if (!Eden::DirectoryExists(cache) && Eden::DirectoryExists(before) &&
+                if (!forwarded.emuhub_provider && !Eden::DirectoryExists(cache) &&
+                    Eden::DirectoryExists(before) &&
                     std::rename(before.c_str(), cache.c_str()) != 0)
                     Eden::Report("cache", "The driver's shader cache could not move to the data folder; it starts empty");
                 (void)mkdir(cache.c_str(), 0777);
@@ -490,14 +505,21 @@ int main(int argc, char** argv) {
         std::string launch_error;
         // The previous run crashed: the launcher says where its report is.
         if (!last_crash.report.empty()) launch_error = std::string{Eden::Crash::kNotice} + last_crash.report;
-        const Eden::ForwardedArgs forwarded = Eden::ParseForwardedArgs(argc, argv);
         std::string forwarded_game;
         bool forwarded_session = false;
         if (!forwarded.rom.empty() && last_crash.report.empty()) {
             const std::string path = Eden::ResolveForwardedRom(forwarded.rom, Eden::AssetsPath("roms"));
-            if (!path.empty() && Eden::FileExists(path)) forwarded_game = path;
+            if (!forwarded.video.valid) launch_error = "Invalid EmuHub Switch video preferences";
+            else if (!path.empty() && Eden::FileExists(path)) forwarded_game = path;
             else launch_error = "Forwarded game not found: " + (path.empty() ? forwarded.rom : path);
             Eden::BootTrace::Line("forwarded game: %s", forwarded_game.empty() ? "not found" : "found");
+        }
+        // Opt-in forwarders return to their caller rather than expose the Eden library
+        // when the requested ROM is absent or a previous run left a crash notice.
+        if (forwarded.exit_on_forwarded_error && !forwarded.rom.empty() &&
+            forwarded_game.empty()) {
+            Eden::Report("forwarded launch failed", launch_error.c_str());
+            return 1;
         }
         // A game that faulted early in its boot is restarted (at most four times per launch).
         std::string relaunch_game;
@@ -576,6 +598,10 @@ int main(int argc, char** argv) {
             forwarded_session = true;
             selected_game = std::exchange(forwarded_game, {});
             Eden::BootTrace::Line("starting the forwarded game");
+        } else if (forwarded_session && forwarded.exit_on_forwarded_error &&
+                   !launch_error.empty()) {
+            Eden::Report("exit", "Forwarded game failed");
+            return 1;
         } else if (forwarded_session && forwarded.exit_after_game && launch_error.empty()) {
             Eden::Report("exit", "Forwarded game ended");
             return 0;
@@ -653,7 +679,9 @@ int main(int argc, char** argv) {
         else setenv("PS5VK_CAPTURE_SCANOUT", "1", 1);
         std::printf("EDEN_VULKAN_MEASUREMENT quiet=%d captures=%d\n",
                     performance_run, !performance_run);
-        const auto game_video = Eden::LoadGameSettings(eden_game_title_id(selected_game.c_str()));
+        auto game_video = Eden::LoadGameSettings(eden_game_title_id(selected_game.c_str()));
+        if (forwarded_session && forwarded.video.specified && forwarded.video.renderer >= 0)
+            game_video.renderer = forwarded.video.renderer;
         const auto backend = automatic_launch ?
             (recovery_opengl ? Eden::GraphicsBackend::OpenGL : Eden::GraphicsBackend::Vulkan) :
             game_video.renderer >= 0 ?
@@ -661,7 +689,9 @@ int main(int argc, char** argv) {
             Eden::LoadPreferences().backend;
 #else
         // Library > Game settings take precedence over Settings > Video.
-        const auto game_video = Eden::LoadGameSettings(eden_game_title_id(selected_game.c_str()));
+        auto game_video = Eden::LoadGameSettings(eden_game_title_id(selected_game.c_str()));
+        if (forwarded_session && forwarded.video.specified && forwarded.video.renderer >= 0)
+            game_video.renderer = forwarded.video.renderer;
         const auto backend = game_video.renderer >= 0 ?
             (game_video.renderer == 0 ? Eden::GraphicsBackend::OpenGL : Eden::GraphicsBackend::Vulkan) :
             Eden::LoadPreferences().backend;
@@ -1101,7 +1131,12 @@ int main(int argc, char** argv) {
                 Settings::ScalingFilter::Bilinear, Settings::ScalingFilter::Fsr, Settings::ScalingFilter::Bicubic,
                 Settings::ScalingFilter::NearestNeighbor};
             // Settings > Video, with what the game does differently (Library > Game settings > Video).
-            const auto video = Eden::PreferencesFor(eden_game_title_id(guest));
+            auto video = Eden::PreferencesFor(eden_game_title_id(guest));
+            if (forwarded_session && forwarded.video.specified) {
+                if (forwarded.video.resolution >= 0) video.resolution = forwarded.video.resolution;
+                if (forwarded.video.filter >= 0) video.upscaling_filter = forwarded.video.filter;
+                if (forwarded.video.output >= 0) video.output = forwarded.video.output;
+            }
             const int resolution = video.resolution;
             const int filter = video.upscaling_filter;
             Settings::values.resolution_setup.SetValue(resolutions[resolution]);
@@ -1565,11 +1600,9 @@ int main(int argc, char** argv) {
                     .applet_id = Service::AM::AppletId::Application,
                 };
 #ifdef PS5_NATIVE
-                // While a game loads nothing else reads the controller, so Touchpad + L1 did nothing
-                // until the game ran: a load that hung could only be left by closing ProsperoEden.
-                // Now it is heard here too. The stop limit starts at the press (stop_limit.h): a
-                // load that finishes within it ends as a normal stop, one that does not ends with
-                // the app starting again at the launcher.
+                // The loading watcher also polls the EmuHub menu. Only a rendered
+                // menu and a second deliberate Return confirmation may request a
+                // stop. Loading itself continues until the guest can be stopped.
                 std::atomic<bool> left_while_loading{false};
                 std::jthread load_watch;
                 if (pad && game) load_watch = std::jthread([&](std::stop_token stop) {
@@ -1584,7 +1617,7 @@ int main(int argc, char** argv) {
                         const bool asked = false;
 #endif
                         if (pad->TakeReturnToMenu() || asked) {
-                            Eden::Report("exit", "Touchpad + L1 while the game loads: leaving as soon as it can be stopped");
+                            Eden::Report("exit", "Confirmed EmuHub menu return while loading");
                             Eden::StopLimit::Begin();
                             left_while_loading = true;
                             break;
@@ -1866,6 +1899,8 @@ int main(int argc, char** argv) {
                             (seconds >= 50 && seconds < 200 && seconds % 5 == 0) || seconds >= 200);
                         }
 #endif
+                        // The native menu captures game input. Keep the GPU producer
+                        // running; suspending the guest here can block a full GPU queue.
                         if (const unsigned changed = pad->TakeConnectionChanges()) {
                             // A controller that came or went connects or disconnects its player.
                             const unsigned connected = pad->ConnectedPlayers();
@@ -2028,7 +2063,7 @@ int main(int argc, char** argv) {
                         std::fputs("Guest exit timed out\n", stderr);
                         return 1;
                     }
-                    passed(return_to_menu ? "shortcut_return_to_menu" :
+                    passed(return_to_menu ? "menu_confirmed_return_to_emuhub" :
                         guest_exited ? "guest_exit_callback" : !completion->guest_fault.empty() ? "guest_fault" :
                         completion->captured ? "game_capture_shutdown" : "game_observation_complete");
                 }
@@ -2139,6 +2174,10 @@ int main(int argc, char** argv) {
             Eden::Report("session failed", error.what());
             std::fflush(stderr);
             std::fflush(stdout);
+            if (forwarded_session && forwarded.exit_on_forwarded_error) {
+                Eden::Report("forwarded launch failed", error.what());
+                return 1;
+            }
         }
         }
 #endif

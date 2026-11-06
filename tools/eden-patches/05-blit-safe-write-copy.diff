@@ -1,0 +1,36 @@
+--- a/src/core/guest_memory.h
++++ b/src/core/guest_memory.h
+@@ -19,10 +19,12 @@
+     Write = 1 << 1,
+     Safe = 1 << 2,
+     Cached = 1 << 3,
++    ForceCopy = 1 << 4,
+ 
+     SafeRead = Read | Safe,
+     SafeWrite = Write | Safe,
+     SafeReadWrite = SafeRead | SafeWrite,
++    SafeReadWriteCopy = SafeReadWrite | ForceCopy,
+     SafeReadCachedWrite = SafeReadWrite | Cached,
+ 
+     UnsafeRead = Read,
+@@ -158,6 +160,9 @@
+     }
+ 
+     bool TrySetSpan() noexcept {
++        if constexpr (FLAGS & GuestMemoryFlags::ForceCopy) {
++            return false;
++        }
+         if (u8* ptr = m_memory->GetSpan(m_addr, this->size_bytes()); ptr) {
+             m_data_span = {reinterpret_cast<T*>(ptr), this->size()};
+             m_span_valid = true;
+--- a/src/video_core/engines/sw_blitter/blitter.cpp
++++ b/src/video_core/engines/sw_blitter/blitter.cpp
+@@ -222,7 +222,7 @@
+     }
+ 
+     const size_t dst_size = get_surface_size(dst, dst_bytes_per_pixel);
+-    Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::SafeReadWrite>
++    Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::SafeReadWriteCopy>
+         tmp_buffer2(memory_manager, dst.Address(), dst_size, &impl->tmp_buffer);
+ 
+     if (dst.linear == Fermi2D::MemoryLayout::BlockLinear) {

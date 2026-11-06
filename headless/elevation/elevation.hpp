@@ -33,6 +33,8 @@ enum class Status : std::uint32_t
 // Call once during single-threaded startup. A resident upstream Lapy service
 // gets the first bounded opportunity; otherwise the packaged upstream helper
 // is sent to the local elfldr. Only ok permits /data use.
+// Pass nullptr in embedded mode: a resident service may grant access, but no
+// provider-specific helper may be loaded. The caller must fail closed otherwise.
 [[nodiscard]] Status request(Capability capability,
                              const char *helper_path = "/app0/lapy.elf") noexcept;
 [[nodiscard]] const char *path() noexcept;

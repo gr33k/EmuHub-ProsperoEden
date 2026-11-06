@@ -7,6 +7,7 @@
 #include "common/input.h"
 #include "common/logging.h"
 #include "gameplay_test.h"
+#include "switch_menu_view.h"
 #include "input_common/input_poller.h"
 #include <utility>
 
@@ -229,6 +230,8 @@ void Pad::Rescan() {
     }
 }
 void Pad::Close() {
+    menu.reset();
+    menu_generation = SwitchMenu::Publish(menu.page(), menu.choice());
     engine->ResetControllers();
     u64 haptic_outputs = 0, haptic_errors = 0, haptic_fallbacks = 0;
     for (std::size_t player = 0; player < kMaxPlayers; ++player) {
@@ -388,18 +391,57 @@ void Pad::Consume(std::size_t player, std::span<const ps5::pad::Data> samples) {
                 sample.touch.points[0].x < slot.touch_width &&
                 sample.touch.points[0].x >= slot.touch_width / 2;
         }
-        // Only the Select (left) side owns shortcuts; the right side remains game input.
-        constexpr ButtonMask menu_chord = kButtonTouchPad | kButtonL1;
+        // Player 1 owns the EmuHub menu. The old Touchpad+L1 chord is deliberately
+        // neutral and never requests shutdown. A menu press waits for a real presented
+        // frame before it can select or confirm anything.
+        constexpr ButtonMask old_chord = kButtonTouchPad | kButtonL1;
         constexpr ButtonMask hud_chord = kButtonTouchPad | kButtonR1;
-        const bool menu = !slot.touch_right && (pressed & menu_chord) == menu_chord;
+        const bool legacy = (pressed & old_chord) == old_chord;
         const bool hud = !slot.touch_right && (pressed & hud_chord) == hud_chord;
-        if (menu && (last_buttons & menu_chord) != menu_chord)
-            return_to_menu = true;
+        if (player == 0) {
+            using namespace emuhub_switch_menu;
+            std::uint32_t controls = 0;
+            if (pressed & kButtonTouchPad) controls |= touchpad;
+            if (pressed & kButtonOptions) controls |= options;
+            if (pressed & kButtonUp) controls |= up;
+            if (pressed & kButtonDown) controls |= emuhub_switch_menu::down;
+            if (pressed & kButtonCross) controls |= cross;
+            if (pressed & kButtonCircle) controls |= circle;
+            const auto old_page = menu.page();
+            const auto old_choice = menu.choice();
+            const auto action = menu.consume(controls, SwitchMenu::Visible(menu_generation));
+            if (menu.page() != old_page || menu.choice() != old_choice)
+                menu_generation = SwitchMenu::Publish(menu.page(), menu.choice());
+            if (action == Action::exit_confirmed) return_to_menu = true;
+            if (action == Action::opened) {
+                for (auto& player_slot : slots) player_slot.suppress_until_release = true;
+            }
+        }
+        if (menu.captures_game_input() || slot.suppress_until_release || legacy) {
+            slot.suppress_until_release = true;
+            slot.touch_chord = true;
+            slot.select_held = false;
+            slot.select_pulse = 0;
+            slot.touch_polls = 0;
+            last_buttons = pressed;
+            engine->ResetControllers();
+            // A held menu key, trigger, or stick cannot become a guest press on Resume.
+            const auto centered = [](u8 axis) { return axis >= 120 && axis <= 136; };
+            const bool neutral = pressed == 0 && sample.triggers.l2 < 16 &&
+                sample.triggers.r2 < 16 && centered(sample.left_stick.x) &&
+                centered(sample.left_stick.y) && centered(sample.right_stick.x) &&
+                centered(sample.right_stick.y);
+            if (!menu.captures_game_input() && neutral) {
+                slot.suppress_until_release = false;
+                slot.touch_chord = false;
+                last_buttons = 0;
+            }
+            continue;
+        }
         if (hud && (last_buttons & hud_chord) != hud_chord)
             hud_toggle = true;
-        if (menu || hud)
-            sample.buttons &= ~(kButtonTouchPad | kButtonL1 | kButtonR1);
-        if (menu || hud) {
+        if (hud) {
+            sample.buttons &= ~(kButtonTouchPad | kButtonR1);
             slot.touch_chord = true;
             slot.select_held = false;
         }

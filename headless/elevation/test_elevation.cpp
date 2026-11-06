@@ -295,6 +295,15 @@ int main()
         test::helper_replies();
         assert(elevation::request(Capability::filesystem) == Status::ok);
         assert(std::strcmp(elevation::path(), "data-only") == 0);
+
+        // Embedded mode must not report success with fonts still inaccessible.
+        test::reset();
+        test::state.font_error = error;
+        test::state.font_open_failures = 1000;
+        test::helper_replies();
+        assert(elevation::request(Capability::filesystem, nullptr) == Status::unavailable);
+        assert(std::strcmp(elevation::path(), "resident-unavailable") == 0);
+        assert(test::state.socket_calls == 0);
     }
 
     test::reset();
@@ -304,6 +313,13 @@ int main()
     assert(test::state.prepare_calls == 1 && test::state.socket_calls == 0);
     assert(test::state.request == "{\"PID\":4242}\n");
     assert(test::state.result == "DATA_OK=1 OPEN_ERRNO=0\n");
+
+    test::reset();
+    test::state.data_open_failures = 1000;
+    test::helper_replies();
+    assert(elevation::request(Capability::filesystem, nullptr) == Status::unavailable);
+    assert(std::strcmp(elevation::path(), "resident-unavailable") == 0);
+    assert(test::state.socket_calls == 0);
 
     test::reset();
     test::state.data_open_failures = 51;
@@ -345,7 +361,7 @@ int main()
     test::reset();
     test::state.data_open_failures = 1000;
     test::state.result_open_fails = true;
-    assert(elevation::request(Capability::filesystem, nullptr) == Status::invalid_request);
+    assert(elevation::request(Capability::filesystem, nullptr) == Status::unavailable);
 
     elevation::wire::Message request{};
     request.pid = 4242;

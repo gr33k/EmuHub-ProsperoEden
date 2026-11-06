@@ -1,5 +1,10 @@
     const auto hud = hud_memory ? Eden::GetVulkanHud() : Eden::HudSnapshot{};
-    if (hud.width && !hud_pipeline) {
+    const auto menu_state = Eden::SwitchMenu::view.load(std::memory_order_acquire);
+    const auto menu_generation =
+        static_cast<Eden::SwitchMenu::Page>(menu_state & 0xffu) == Eden::SwitchMenu::Page::closed
+            ? 0u : static_cast<std::uint32_t>(menu_state >> 32);
+    const auto menu_ticket = Eden::SwitchMenu::TicketFor(dst, menu_generation);
+    if (hud_memory && (hud.width || menu_generation) && !hud_pipeline) {
         // The loading screen's picture (loading_art.h): the game's cover and its blurred copy, or
         // one clear texel for a game without a cover. The overlay shares the pipeline and does
         // not read it.

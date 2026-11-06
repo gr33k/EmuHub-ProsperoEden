@@ -15,6 +15,8 @@
 #include <string>
 
 namespace Eden::UpdateNotice {
+// Must be called before Start: the bundled EmuHub provider never queries or replaces PPSA99008.
+void DisableForEmuHubProvider();
 // Starts the check on a thread of its own; only the first call of a launch does anything.
 void Start();
 

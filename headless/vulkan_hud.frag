@@ -48,9 +48,11 @@ void main() {
     const float cover = pick_cover(pick);
     // The chip the line stands in, walked out here because Vulkan's push constants have no room
     // left to carry it: this pixel's place in the box, and the box's own size in this picture.
-    const vec2 box = vec2(hud_line_width(glyphs, kHudCapUnits * unit * scale) +
-                              2.0 * kHudPadUnits * unit * scale,
-                          kHudBoxUnits * unit * scale);
+    const bool menu = (text.loading & 0x04000000u) != 0u;
+    const vec2 box = menu ? vec2(800.0 * unit, 40.0 * unit) :
+        vec2(hud_line_width(glyphs, kHudCapUnits * unit * scale) +
+                 2.0 * kHudPadUnits * unit * scale,
+             kHudBoxUnits * unit * scale);
     const vec4 panel = hud_panel(gl_FragCoord.xy - vec2(float(text.x), float(text.y)), box);
     // The line in its inks when colours are on, in the one ink when they are off.
     const vec3 ink = colors ? hud_ink(pick.ink) : kHudInk;

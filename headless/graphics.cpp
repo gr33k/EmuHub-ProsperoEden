@@ -355,7 +355,9 @@ public:
                                             static_cast<uint32_t>(hud_fields.load(std::memory_order_relaxed)));
             DrawHud(text.data(), false);
         }
+        const auto menu_drawn = DrawMenu();
         Check(eglSwapBuffers(display, surface), "eglSwapBuffers");
+        SwitchMenu::MarkPresented(menu_drawn);
     }
     void PresentLoading() {
         const double now = Now();
@@ -367,12 +369,14 @@ public:
             for (unsigned i = 0; i < dots; ++i) text[7 + i] = '.';
             DrawHud(text, true);
         }
+        const auto menu_drawn = DrawMenu();
         Check(eglSwapBuffers(display, surface), "loading swap");
+        SwitchMenu::MarkPresented(menu_drawn);
         if (loading_frames++ < 4) std::printf("EDEN_LOADING frame=%u scene=%d\n", loading_frames, !loading_failed);
     }
     // idle: the GPU thread has no game commands waiting (hud.h, LoadingPace).
     bool LoadingTick(bool idle) {
-        if (!loading) return false;
+        if (!loading && !SwitchMenu::Open()) return false;
         if (loading_pace.Due(Now(), idle)) PresentLoading();
         return true;
     }
@@ -458,8 +462,8 @@ private:
         glFlush();
         return true;
     }
-    void DrawHud(const char* text, bool startup) {
-        if (!window_owner) return;
+    bool DrawHud(const char* text, bool startup, bool menu = false, unsigned menu_row = 0) {
+        if (!window_owner) return false;
         // A separate context on this same thread isolates guest GL state and queries.
         Check(eglMakeCurrent(display, surface, surface, hud_context), "HUD current");
         SCOPE_EXIT { Cleanup(eglMakeCurrent(display, surface, surface, context), "HUD restore"); };
@@ -518,27 +522,28 @@ private:
         const auto units = [scale](float value) { return static_cast<int>(std::lround(value * scale)); };
         // The chip's scale, from the size the session named: 1x, 1.5x or 2x (hud.h).
         const float hud_scale = 1.0f + 0.5f * static_cast<float>(hud_size.load(std::memory_order_relaxed));
-        const int box_w = startup ? width :
+        const int box_w = startup ? width : menu ? units(SwitchMenu::kWidth) :
             units(HudTextWidth(text, kHudCapUnits * hud_scale) + 2 * kHudPadUnits * hud_scale);
-        const int box_h = startup ? height : units(kHudBoxUnits * hud_scale);
+        const int box_h = startup ? height : menu ? units(SwitchMenu::kHeight) : units(kHudBoxUnits * hud_scale);
         // Against whichever corner was named, at the same distance in from each of its two edges.
         const int corner = hud_corner.load(std::memory_order_relaxed);
-        const int box_x = startup ? 0 :
+        const int box_x = startup ? 0 : menu ? units(SwitchMenu::kX) :
             (corner == 1 || corner == 3 ? width - box_w - units(kHudBoxX) : units(kHudBoxX));
-        const int box_y = startup ? 0 :
+        const int box_y = startup ? 0 : menu ? units(SwitchMenu::kY + SwitchMenu::kStep * menu_row) :
             (corner >= 2 ? height - box_h - units(kHudBoxY) : units(kHudBoxY));
-        if (box_w <= 0 || box_h <= 0 || box_x < 0 || box_x + box_w > width || box_y + box_h > height) return;
+        if (box_w <= 0 || box_h <= 0 || box_x < 0 || box_x + box_w > width || box_y + box_h > height) return false;
         glViewport(box_x, height - box_y - box_h, box_w, box_h);
         // The line's left end and its baseline, counted from the surface's bottom left the way
         // OpenGL counts rows: centred when the loading screen's own shader would not build, or
         // where the box puts them.
-        const float cap_units = startup ? kHudCapUnits * 3.0f : kHudCapUnits * hud_scale;
+        const float cap_units = startup ? kHudCapUnits * 3.0f :
+            menu ? kHudCapUnits * 2.0f : kHudCapUnits * hud_scale;
         const int cap = units(cap_units);
         const int text_width = units(HudTextWidth(text, cap_units));
         glUniform2f(glGetUniformLocation(hud_program, "at"),
-                    startup ? (width - text_width) * 0.5f : box_x + units(kHudPadUnits * hud_scale),
+                    startup ? (width - text_width) * 0.5f : box_x + units(kHudPadUnits * (menu ? 2.0f : hud_scale)),
                     startup ? (height - cap) * 0.5f :
-                        height - box_y - units(kHudBaselineUnits * hud_scale));
+                        height - box_y - units(kHudBaselineUnits * (menu ? 2.0f : hud_scale)));
         glUniform1f(glGetUniformLocation(hud_program, "cap"), static_cast<float>(cap));
         // The chip the line stands in, in the surface's own rows: its size, and its bottom left
         // corner the way OpenGL counts them.
@@ -552,7 +557,7 @@ private:
                       snapshot.glyphs.data());
         glUniform1i(glGetUniformLocation(hud_program, "startup"), startup ? 1 : 0);
         glUniform1i(glGetUniformLocation(hud_program, "colors"),
-                    !startup && hud_colors.load(std::memory_order_relaxed) ? 1 : 0);
+                    !startup && (menu || hud_colors.load(std::memory_order_relaxed)) ? 1 : 0);
         if (startup)
             glDisable(GL_BLEND);
         else {
@@ -561,6 +566,13 @@ private:
         }
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glFlush();
+        return true;
+    }
+    std::uint32_t DrawMenu() {
+        const auto state = SwitchMenu::view.load(std::memory_order_acquire);
+        return SwitchMenu::DrawAllRows(state, [this](unsigned row, std::string_view line) {
+            return DrawHud(line.data(), false, true, row);
+        });
     }
     unsigned presented_frames{}, loading_frames{};
     bool loading{true}, loading_failed{};
@@ -605,16 +617,28 @@ void ToggleHud() {
 HudSnapshot GetVulkanHud() {
     return vulkan_loading || hud_enabled.load(std::memory_order_relaxed) ? vulkan_hud : HudSnapshot{};
 }
+HudSnapshot GetVulkanMenuLine(std::uint64_t state, unsigned row) {
+    HudSnapshot snapshot{};
+    if (static_cast<SwitchMenu::Page>(state & 0xffu) == SwitchMenu::Page::closed ||
+        row >= SwitchMenu::kRows) return snapshot;
+    PutHudText(snapshot, SwitchMenu::Line(state, row));
+    snapshot.width = SwitchMenu::kWidth;
+    snapshot.x = SwitchMenu::kX;
+    snapshot.y = SwitchMenu::kY + row * SwitchMenu::kStep;
+    snapshot.loading = kHudOverlayFlag | kHudMenuFlag | kHudColorsFlag | HudSizeField(2);
+    return snapshot;
+}
 // idle: the GPU thread has no game commands waiting (hud.h, LoadingPace).
 bool LoadingTick(VideoCore::RendererBase& renderer, bool idle) {
 #ifdef EDEN_PS5_VULKAN
-    if (vulkan_loading) {
+    if (vulkan_loading || SwitchMenu::Open()) {
         const double now = std::chrono::duration<double>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         const bool first = vulkan_loading_start < 0;
         if (first) vulkan_loading_start = now;
         if (vulkan_loading_pace.Due(now, idle)) {
-            vulkan_hud = MakeLoadingSnapshot(now - vulkan_loading_start + LoadingCalm());
+            vulkan_hud = MakeLoadingSnapshot(vulkan_loading ?
+                now - vulkan_loading_start + LoadingCalm() : LoadingCalm());
             PresentVulkanLoading(renderer);
             ++vulkan_loading_frames;
             if (first) sceSystemServiceHideSplashScreen();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "switch_menu_view.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -97,6 +98,7 @@ inline constexpr uint32_t kHudOverlayFlag = 0x80000000u;
 // line is drawn in its inks rather than one (bake-loading-text.py, vulkan_hud.frag).
 inline constexpr uint32_t kHudSizeShift = 28, kHudSizeMask = 0x70000000u;
 inline constexpr uint32_t kHudColorsFlag = 0x08000000u;
+inline constexpr uint32_t kHudMenuFlag = 0x04000000u;
 // The chip's size, as the field carries it: the launcher's size index 0, 1, 2 is a scale of
 // 1x, 1.5x, 2x, stored as that scale times two (2, 3, 4).
 inline uint32_t HudSizeField(int size) {
@@ -407,4 +409,5 @@ inline std::array<char, kHudTextMax + 1> FormatHudText(const HudClock& clock, do
 void CountPresentedFrame();
 // Read on the renderer thread; the scheduler captures the returned value per frame.
 HudSnapshot GetVulkanHud();
+HudSnapshot GetVulkanMenuLine(std::uint64_t state, unsigned row);
 } // namespace Eden
