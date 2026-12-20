@@ -123,10 +123,14 @@ case 58u:bits=uvec2(789504u,3084u);break; }
         // it began (plus one), the glyphs' words what the start is doing (hud.h). Vulkan counts
         // rows from the top.
         vec2 size = vec2(float(text.x), float(text.y));
-        uint state[24];
-        for (int i = 0; i < 24; ++i) state[i] = glyphs[i];
-        color = vec4(loading_scene(vec2(gl_FragCoord.x, size.y - gl_FragCoord.y), size,
-                                   float(text.loading - 1u) * 0.001, state), 1.0);
+        // Continue the EmuHub brand during the provider's existing startup pass.
+        vec2 p=(gl_FragCoord.xy-.5*size)*1080./size.y;
+        float time=float(text.loading-1u)*.001;
+        float head=time>=1000. ? 0. : 104.*sin(2.55*time);
+        float line=length(vec2(max(abs(p.x)-128.,0.),p.y-92.));
+        float light=exp(-.00035*(p.x-head)*(p.x-head));
+        vec3 glow=mix(vec3(.19,.29,.54),vec3(.35,.87,1.),light);
+        color=vec4(vec3(8.,15.,32.)/255.+glow*(.87*(1.-smoothstep(1.,2.5,line))+.11*exp(-.15*line)),1.);
         return;
     }
     // The overlay: x and y are its box's top left corner in this picture, width the picture's

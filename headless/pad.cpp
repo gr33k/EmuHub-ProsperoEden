@@ -403,19 +403,14 @@ void Pad::Consume(std::size_t player, std::span<const ps5::pad::Data> samples) {
                 sample.touch.points[0].x < slot.touch_width &&
                 sample.touch.points[0].x >= slot.touch_width / 2;
         }
-        // Player 1 owns the EmuHub menu. The old Touchpad+L1 chord is deliberately
-        // neutral and never requests shutdown. A menu press waits for a real presented
-        // frame before it can select or confirm anything.
-        constexpr ButtonMask old_chord = kButtonTouchPad | kButtonL1;
-        constexpr ButtonMask hud_chord = kButtonTouchPad | kButtonR1;
-        const bool legacy = (pressed & old_chord) == old_chord;
-        const bool hud = !slot.touch_right && (pressed & hud_chord) == hud_chord;
         if (player == 0) {
             using namespace emuhub_switch_menu;
             std::uint32_t controls = 0;
             if (pressed & kButtonTouchPad) controls |= touchpad;
             if (pressed & kButtonOptions) controls |= options;
             if (pressed & kButtonUp) controls |= up;
+            if (pressed & kButtonLeft) controls |= 64u;
+            if (pressed & kButtonRight) controls |= 128u;
             if (pressed & kButtonDown) controls |= emuhub_switch_menu::down;
             if (pressed & kButtonCross) controls |= cross;
             if (pressed & kButtonCircle) controls |= circle;
@@ -423,7 +418,7 @@ void Pad::Consume(std::size_t player, std::span<const ps5::pad::Data> samples) {
                 for (auto& player_slot : slots) player_slot.suppress_until_release = true;
             }
         }
-        if (menu.captures_game_input() || slot.suppress_until_release || legacy) {
+        if (menu.captures_game_input() || slot.suppress_until_release) {
             slot.suppress_until_release = true;
             slot.touch_chord = true;
             slot.select_held = false;
@@ -443,13 +438,6 @@ void Pad::Consume(std::size_t player, std::span<const ps5::pad::Data> samples) {
                 last_buttons = 0;
             }
             continue;
-        }
-        if (hud && (last_buttons & hud_chord) != hud_chord)
-            hud_toggle = true;
-        if (hud) {
-            sample.buttons &= ~(kButtonTouchPad | kButtonR1);
-            slot.touch_chord = true;
-            slot.select_held = false;
         }
         if (!touch && touched) {
             if (!slot.touch_chord && !slot.select_held) slot.select_pulse = kSelectTapPolls + 1;

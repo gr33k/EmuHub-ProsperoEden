@@ -20,10 +20,10 @@ int main(){
  tap(down);tap(down);session_title=30;tap(cross);assert(nav.error && writes==0);session_title=1259;
  fail=true;tap(cross);assert(nav.error && writes==0);fail=false;tap(cross);
  assert(nav.page==0 && writes==1 && saved.resolution==0&&saved.upscaling_filter==0);
- tap(down);tap(cross);assert(nav.page==4);
+ tap(down);tap(cross);assert(nav.page==7);tap(down);tap(cross);assert(nav.page==4);
  tap(cross);tap(down);tap(cross);tap(cross);tap(down);tap(down);tap(cross);
  assert(writes==2&&saved.other==42&&saved.resolution==0&&saved.vibration==1&&saved.mute==0);
- tap(down);tap(cross);assert(nav.page==3&&!quit);tap(circle);assert(!quit);
+ assert(nav.page==7);tap(circle);tap(down);tap(cross);assert(nav.page==3&&!quit);tap(circle);assert(!quit);
  SwitchMenu::MarkPresented(gen);input(cross);SwitchMenu::MarkPresented(gen);input(cross);assert(!quit);tap(cross);
  assert(!menu.captures_game_input()&&quit);
  quit=false;tap(touchpad|options);tap(down);tap(cross);assert(nav.page==5);
