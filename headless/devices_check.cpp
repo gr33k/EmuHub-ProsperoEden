@@ -245,6 +245,11 @@ void CheckPad() {
         };
         for (auto [mask, button] : mapping) {
             sample.buttons = mask; consume();
+            if (mask == kButtonOptions) {
+                CHECK(!pad.Engine().GetButton({}, button));
+                sample.timestamp_us += 135000;
+                consume();
+            }
             // L1 and R1 are also SL and SR of a single Joy-Con (left: 16 and 17, right: 20 and 21).
             const int sl_sr = mask == kButtonL1 ? 16 : mask == kButtonR1 ? 17 : -1;
             for (int i = 0; i < 22; ++i)
@@ -320,7 +325,8 @@ void CheckPad() {
         CHECK(pad.MenuOpen()); CHECK(!pad.TakeReturnToMenu());
         Eden::SwitchMenu::MarkPresented(Eden::SwitchMenu::Generation());
         sample.buttons = 0; consume();
-        sample.buttons = kButtonDown; consume();
+        sample.buttons = kButtonUp; // Wrap from Resume to Return
+        consume();
         CHECK(pad.MenuOpen()); CHECK(none_pressed());
         Eden::SwitchMenu::MarkPresented(Eden::SwitchMenu::Generation());
         sample.buttons = 0; consume();
@@ -334,9 +340,7 @@ void CheckPad() {
         CHECK(pad.MenuOpen()); CHECK(!pad.TakeReturnToMenu());
         Eden::SwitchMenu::MarkPresented(Eden::SwitchMenu::Generation());
         sample.buttons = 0; consume();
-        sample.buttons = kButtonDown; consume();
-        Eden::SwitchMenu::MarkPresented(Eden::SwitchMenu::Generation());
-        sample.buttons = 0; consume();
+        // Cancel keeps Return selected, confirmation still needs two fresh presses.
         sample.buttons = kButtonCross; consume();
         Eden::SwitchMenu::MarkPresented(Eden::SwitchMenu::Generation());
         sample.buttons = 0; consume();
@@ -463,6 +467,11 @@ void CheckPad() {
             };
             const auto others = [&](ButtonMask mask, int button) {
                 sample.buttons = mask; consume();
+                if (mask == kButtonOptions) {
+                    CHECK(!pad.Engine().GetButton({}, button));
+                    sample.timestamp_us += 135000;
+                    consume();
+                }
                 return pad.Engine().GetButton({}, button);
             };
             pad.SetGrip(0, Grip::upright_left);
